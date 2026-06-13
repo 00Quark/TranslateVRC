@@ -1,0 +1,23 @@
+{
+  "language": "en",
+  "displayName": "English",
+  "cache": {
+    "Expressions": "Expressions",
+    "Expression": "Expression",
+    "Emotes": "Emotes",
+    "Emote": "Emote",
+    "Actions": "Actions",
+    "Action": "Action",
+    "Toggles": "Toggles",
+    "Toggle": "Toggle",
+    "Props": "Props",
+    "Prop": "Prop",
+    "Outfit": "Outfit",
+    "Outfits": "Outfits",
+    "Settings": "Settings",
+    "Options": "Options",
+    "Main Menu": "Main Menu",
+    "Back": "Back",
+    "Reset": "Reset"
+  }
+}
