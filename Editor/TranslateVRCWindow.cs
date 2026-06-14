@@ -32,14 +32,14 @@ namespace TranslateVRC.Editor
             "Portugues (Brasil)", "English", "Espanol", "Japanese"
         };
 
-        // Codigos DeepL (maiusculos, PT-BR especifico)
-        private static readonly Dictionary<string, string> DEEPL_CODES =
+        // Codigos MyMemory (usa ISO 639-1 | ISO 3166-1)
+        private static readonly Dictionary<string, string> MYMEMORY_CODES =
             new Dictionary<string, string>
             {
-                { "pt-BR", "PT-BR" },
-                { "en",    "EN"    },
-                { "es",    "ES"    },
-                { "ja",    "JA"    },
+                { "pt-BR", "pt-BR" },
+                { "en",    "en-US" },
+                { "es",    "es-ES" },
+                { "ja",    "ja-JP" },
             };
 
         private int _srcLang = 1;   // default: English
@@ -49,13 +49,12 @@ namespace TranslateVRC.Editor
         private enum TranslateMode { CacheOnly, API }
         private TranslateMode _mode = TranslateMode.CacheOnly;
 
-        // ── API (DeepL) ───────────────────────────────────────────────────────
-        private string _apiKey  = "";
-        private bool   _apiFold = false;
+        // ── API (MyMemory) ────────────────────────────────────────────────────
+        // Sem key: 5000 chars/dia. Com email registrado: 10000 chars/dia.
+        private string _apiEmail = ""; // opcional, aumenta o limite diario
+        private bool   _apiFold  = false;
 
-        // Free tier usa api-free.deepl.com
-        private const string DEEPL_TRANSLATE = "https://api-free.deepl.com/v2/translate";
-        private const string DEEPL_USAGE     = "https://api-free.deepl.com/v2/usage";
+        private const string MYMEMORY_ENDPOINT = "https://api.mymemory.translated.net/get";
 
         // ── Output ────────────────────────────────────────────────────────────
         private string _outputFolder = "Assets/TranslateVRC/Output";
@@ -89,10 +88,9 @@ namespace TranslateVRC.Editor
         {
             if (_stylesInit) return;
             _stylesInit = true;
-
-            _styleHeader = new GUIStyle(EditorStyles.boldLabel)
+            _styleHeader  = new GUIStyle(EditorStyles.boldLabel)
                 { fontSize = 15, alignment = TextAnchor.MiddleCenter };
-            _styleSub = new GUIStyle(EditorStyles.miniLabel)
+            _styleSub     = new GUIStyle(EditorStyles.miniLabel)
                 { alignment = TextAnchor.MiddleCenter, wordWrap = true };
             _styleSection = new GUIStyle(EditorStyles.boldLabel)
                 { fontSize = 11 };
@@ -105,7 +103,6 @@ namespace TranslateVRC.Editor
         {
             InitStyles();
 
-            // Header
             GUILayout.Space(8);
             GUILayout.Label("TranslateVRC", _styleHeader);
             GUILayout.Label("Automatic translation of VRChat avatar menus", _styleSub);
@@ -179,28 +176,27 @@ namespace TranslateVRC.Editor
             DrawModeCard("Cache only",
                 "Uses pre-translated strings.\nNo internet required.",
                 TranslateMode.CacheOnly);
-            DrawModeCard("API (DeepL)",
-                "Translates via DeepL API and\nsaves results to cache.",
+            DrawModeCard("API (MyMemory)",
+                "Free translation API.\nNo account or credit card needed.",
                 TranslateMode.API);
             EditorGUILayout.EndHorizontal();
 
             if (_mode == TranslateMode.API)
             {
                 GUILayout.Space(2);
-                _apiFold = EditorGUILayout.Foldout(_apiFold, "API Settings (DeepL)", true);
+                _apiFold = EditorGUILayout.Foldout(_apiFold, "API Settings (MyMemory)", true);
                 if (_apiFold)
                 {
                     EditorGUI.indentLevel++;
-                    _apiKey = EditorGUILayout.PasswordField("API Key", _apiKey);
+                    _apiEmail = EditorGUILayout.TextField("Email (optional)", _apiEmail);
                     EditorGUI.indentLevel--;
                     EditorGUILayout.HelpBox(
-                        "Free tier: 500,000 chars/month - no credit card needed.\n" +
-                        "Get your key at: deepl.com/pro-api",
+                        "No account needed - works out of the box.\n" +
+                        "Anonymous: 5,000 chars/day free.\n" +
+                        "With email: 10,000 chars/day free.",
                         MessageType.Info);
                     EditorGUILayout.BeginHorizontal();
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button("Get free API key", GUILayout.Width(130)))
-                        Application.OpenURL("https://www.deepl.com/pro-api");
                     if (GUILayout.Button("Test connection", GUILayout.Width(120)))
                         TestConnection();
                     EditorGUILayout.EndHorizontal();
@@ -260,9 +256,7 @@ namespace TranslateVRC.Editor
             };
             if (GUILayout.Button("by 00Quark", creditStyle,
                 GUILayout.Width(70), GUILayout.Height(18)))
-            {
                 Application.OpenURL("https://00quark.vercel.app");
-            }
             EditorGUILayout.EndHorizontal();
             GUILayout.Space(4);
         }
@@ -292,12 +286,10 @@ namespace TranslateVRC.Editor
             bool active = (_mode == mode);
             var  bg     = GUI.backgroundColor;
             GUI.backgroundColor = active ? new Color(0.55f, 0.25f, 0.9f) : new Color(0.22f, 0.22f, 0.22f);
-
             EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true));
             GUILayout.Label(title, EditorStyles.boldLabel);
             GUILayout.Label(desc,  EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
-
             var rect = GUILayoutUtility.GetLastRect();
             if (Event.current.type == EventType.MouseDown
                 && rect.Contains(Event.current.mousePosition))
@@ -364,40 +356,52 @@ namespace TranslateVRC.Editor
 
             var labelList = new List<string>(allLabels);
             int total = labelList.Count;
-            int done = 0, cacheHits = 0, apiCalls = 0, untranslated = 0;
+            int done = 0, cacheHits = 0, wordHits = 0, apiCalls = 0, untranslated = 0;
 
             if (!_cache.ContainsKey(cacheKey))
                 _cache[cacheKey] = new Dictionary<string, string>();
 
             foreach (var label in labelList)
             {
+                string result;
+
+                // 1. Cache exato
                 if (_cache[cacheKey].TryGetValue(label, out string cached))
                 {
-                    _translations_single[label] = cached;
+                    result = cached;
                     cacheHits++;
                 }
+                // 2. Fallback palavra-por-palavra no cache (so para linguas nao-japonesas como source)
+                else if (src != "ja" && TryTranslateWordByWord(label, cacheKey, out string wordResult))
+                {
+                    result = wordResult;
+                    // Salva a frase composta no cache para proxima vez
+                    _cache[cacheKey][label] = result;
+                    wordHits++;
+                }
+                // 3. API
                 else if (_mode == TranslateMode.API)
                 {
                     _status = $"[{src} -> {tgt}] {label}...";
                     Repaint();
-                    string translated = CallTranslate(label, src, tgt);
-                    _translations_single[label] = translated;
-                    _cache[cacheKey][label]      = translated;
+                    result = CallTranslate(label, src, tgt);
+                    _cache[cacheKey][label] = result;
                     apiCalls++;
                 }
+                // 4. Sem traducao
                 else
                 {
-                    _translations_single[label] = label;
+                    result = label;
                     untranslated++;
                 }
 
+                _translations_single[label] = result;
                 done++;
                 _progress = (float)done / total;
                 yield return null;
             }
 
-            if (_mode == TranslateMode.API && apiCalls > 0)
-                SaveCache(cacheKey, src, tgt);
+            if (apiCalls > 0) SaveCache(cacheKey, src, tgt);
 
             _status = "Writing assets...";
             Repaint();
@@ -409,16 +413,54 @@ namespace TranslateVRC.Editor
             ApplyToAvatar(tgt, $"{_outputFolder}/{tgt}");
 
             var parts = new List<string>();
-            if (cacheHits    > 0) parts.Add($"{cacheHits} from cache");
-            if (apiCalls     > 0) parts.Add($"{apiCalls} via DeepL");
-            if (untranslated > 0) parts.Add($"{untranslated} kept as-is (not in cache)");
+            if (cacheHits    > 0) parts.Add($"{cacheHits} exact cache");
+            if (wordHits     > 0) parts.Add($"{wordHits} word-by-word cache");
+            if (apiCalls     > 0) parts.Add($"{apiCalls} via API");
+            if (untranslated > 0) parts.Add($"{untranslated} kept as-is");
 
-            _status        = $"Applied [{LANG_NAMES[_tgtLang]}] - {string.Join(", ", parts.ToArray())}. " +
-                              "Use 'Restore' to revert.";
+            _status        = $"Applied [{LANG_NAMES[_tgtLang]}] - {string.Join(", ", parts.ToArray())}. Use 'Restore' to revert.";
             _statusIsError = false;
             Repaint();
         }
 
+        // ── Fallback palavra-por-palavra ──────────────────────────────────────
+        /// <summary>
+        /// Tenta traduzir uma label quebrando em palavras e buscando cada uma no cache.
+        /// Retorna false se qualquer palavra nao estiver no cache.
+        /// Nao usado para japones como source (ordem de palavras diferente).
+        /// </summary>
+        private bool TryTranslateWordByWord(string label, string cacheKey, out string result)
+        {
+            result = label;
+            var words = label.Split(' ');
+            if (words.Length < 2) return false; // palavra unica: nao vale tentar
+
+            var translated = new string[words.Length];
+            for (int i = 0; i < words.Length; i++)
+            {
+                string word = words[i];
+                if (_cache[cacheKey].TryGetValue(word, out string t))
+                {
+                    translated[i] = t;
+                }
+                else
+                {
+                    // Tenta versao capitalizada e minuscula tambem
+                    string lower = word.ToLower();
+                    string title = char.ToUpper(lower[0]) + lower.Substring(1);
+                    if (_cache[cacheKey].TryGetValue(lower, out t) ||
+                        _cache[cacheKey].TryGetValue(title, out t))
+                        translated[i] = t;
+                    else
+                        return false; // palavra nao encontrada, abandona
+                }
+            }
+
+            result = string.Join(" ", translated);
+            return true;
+        }
+
+        // ── Aplica no avatar ──────────────────────────────────────────────────
         private void ApplyToAvatar(string lang, string outFolder)
         {
 #if VRC_SDK_VRCSDK3
@@ -471,87 +513,70 @@ namespace TranslateVRC.Editor
         }
 
         // =====================================================================
-        //  API - DeepL
+        //  API - MyMemory (gratuito, sem conta)
         // =====================================================================
         private string CallTranslate(string text, string src, string tgt)
         {
             if (src == tgt) return text;
-            if (string.IsNullOrEmpty(_apiKey))
-            {
-                Debug.LogWarning("[TranslateVRC] DeepL API key is empty.");
-                return text;
-            }
 
-            string srcCode = DEEPL_CODES.ContainsKey(src) ? DEEPL_CODES[src] : src.ToUpper();
-            string tgtCode = DEEPL_CODES.ContainsKey(tgt) ? DEEPL_CODES[tgt] : tgt.ToUpper();
+            string srcCode = MYMEMORY_CODES.ContainsKey(src) ? MYMEMORY_CODES[src] : src;
+            string tgtCode = MYMEMORY_CODES.ContainsKey(tgt) ? MYMEMORY_CODES[tgt] : tgt;
 
-            // DeepL usa form-urlencoded
-            string body = $"auth_key={UnityEngine.Networking.UnityWebRequest.EscapeURL(_apiKey)}" +
-                          $"&text={UnityEngine.Networking.UnityWebRequest.EscapeURL(text)}" +
-                          $"&source_lang={srcCode}" +
-                          $"&target_lang={tgtCode}";
+            string url = $"{MYMEMORY_ENDPOINT}" +
+                         $"?q={UnityEngine.Networking.UnityWebRequest.EscapeURL(text)}" +
+                         $"&langpair={srcCode}|{tgtCode}";
 
-            var req = new UnityEngine.Networking.UnityWebRequest(DEEPL_TRANSLATE, "POST");
-            req.uploadHandler   = new UnityEngine.Networking.UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
-            req.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
-            req.SetRequestHeader("Content-Type", "application/x-www-form-urlencoded");
-            req.timeout = 12;
+            if (!string.IsNullOrEmpty(_apiEmail))
+                url += $"&de={UnityEngine.Networking.UnityWebRequest.EscapeURL(_apiEmail)}";
 
+            var req = UnityEngine.Networking.UnityWebRequest.Get(url);
+            req.timeout = 10;
             var op = req.SendWebRequest();
             while (!op.isDone) { }
 
             if (req.result != UnityEngine.Networking.UnityWebRequest.Result.Success)
             {
-                Debug.LogWarning($"[TranslateVRC] DeepL '{text}' {srcCode}->{tgtCode}: {req.error}\n{req.downloadHandler.text}");
+                Debug.LogWarning($"[TranslateVRC] MyMemory '{text}' {srcCode}->{tgtCode}: {req.error}");
                 return text;
             }
 
-            // Resposta: {"translations":[{"detected_source_language":"EN","text":"Expressoes"}]}
+            // Resposta: {"responseData":{"translatedText":"Expressoes"},...}
             string json = req.downloadHandler.text;
-            int s = json.IndexOf("\"text\":\"") + 8;
+            int s = json.IndexOf("\"translatedText\":\"") + 18;
             int e = json.IndexOf("\"", s);
-            return (s > 7 && e > s) ? UnescapeJson(json.Substring(s, e - s)) : text;
+            if (s > 17 && e > s)
+            {
+                string translated = UnescapeJson(json.Substring(s, e - s));
+                // MyMemory retorna "MYMEMORY WARNING" quando atinge o limite
+                if (translated.StartsWith("MYMEMORY WARNING"))
+                {
+                    _status        = "MyMemory daily limit reached. Try again tomorrow or add your email to double the limit.";
+                    _statusIsError = true;
+                    return text;
+                }
+                return translated;
+            }
+            return text;
         }
 
         private void TestConnection()
         {
-            if (string.IsNullOrEmpty(_apiKey))
-            {
-                _status        = "Please enter your DeepL API key first.";
-                _statusIsError = true;
-                Repaint();
-                return;
-            }
+            string srcCode = MYMEMORY_CODES.ContainsKey(LANG_CODES[_srcLang])
+                ? MYMEMORY_CODES[LANG_CODES[_srcLang]] : LANG_CODES[_srcLang];
+            string tgtCode = MYMEMORY_CODES.ContainsKey(LANG_CODES[_tgtLang])
+                ? MYMEMORY_CODES[LANG_CODES[_tgtLang]] : LANG_CODES[_tgtLang];
 
-            var req = UnityEngine.Networking.UnityWebRequest.Get(DEEPL_USAGE);
-            req.SetRequestHeader("Authorization", $"DeepL-Auth-Key {_apiKey}");
+            string url = $"{MYMEMORY_ENDPOINT}?q=test&langpair={srcCode}|{tgtCode}";
+            var req = UnityEngine.Networking.UnityWebRequest.Get(url);
             req.timeout = 6;
             var op = req.SendWebRequest();
             while (!op.isDone) { }
 
-            if (req.result != UnityEngine.Networking.UnityWebRequest.Result.Success)
-            {
-                _status        = $"DeepL auth failed: {req.error}";
-                _statusIsError = true;
-            }
-            else
-            {
-                string json  = req.downloadHandler.text;
-                string count = ExtractJsonValue(json, "character_count");
-                string limit = ExtractJsonValue(json, "character_limit");
-                _status        = $"DeepL connected - {count} / {limit} characters used this month.";
-                _statusIsError = false;
-            }
+            _status        = req.result == UnityEngine.Networking.UnityWebRequest.Result.Success
+                ? "MyMemory API connected - ready to translate."
+                : $"Connection failed: {req.error}";
+            _statusIsError = req.result != UnityEngine.Networking.UnityWebRequest.Result.Success;
             Repaint();
-        }
-
-        private static string ExtractJsonValue(string json, string key)
-        {
-            int idx = json.IndexOf($"\"{key}\"");
-            if (idx < 0) return "?";
-            int colon = json.IndexOf(':', idx);
-            int end   = json.IndexOfAny(new[] { ',', '}' }, colon);
-            return json.Substring(colon + 1, end - colon - 1).Trim();
         }
 
         // =====================================================================
@@ -561,10 +586,7 @@ namespace TranslateVRC.Editor
         {
             if (!Directory.Exists(_cacheFolder)) return;
             foreach (var file in Directory.GetFiles(_cacheFolder, "*.json"))
-            {
-                string key = Path.GetFileNameWithoutExtension(file);
-                LoadCache(key, file);
-            }
+                LoadCache(Path.GetFileNameWithoutExtension(file), file);
         }
 
         private void LoadCache(string key, string path)
@@ -614,7 +636,6 @@ namespace TranslateVRC.Editor
             }
             sb.AppendLine("  }");
             sb.Append("}");
-
             File.WriteAllText($"{_cacheFolder}/{key}.json", sb.ToString(), Encoding.UTF8);
         }
 
