@@ -24,23 +24,6 @@ Você arrasta o root do seu avatar, a ferramenta encontra todos os `VRCExpressio
 | es      | Español             |
 | ja      | 日本語              |
 
-## Estrutura de pastas
-
-```
-TranslateVRC/
-├── Editor/
-│   ├── TranslateVRCWindow.cs       ← Janela principal
-│   ├── AvatarMenuScanner.cs        ← Varre VRCExpressionsMenu do avatar
-│   └── MenuAssetWriter.cs          ← Clona e escreve os menus traduzidos
-├── Data/
-│   └── TranslateVRCSettings.cs     ← ScriptableObject de configurações
-├── Localization/
-│   ├── pt-BR.json                  ← Cache de traduções PT-BR
-│   ├── en.json                     ← Cache EN
-│   ├── es.json                     ← Cache ES
-│   └── ja.json                     ← Cache JA
-└── README.md
-```
 
 ## Estrutura do JSON de cache
 
@@ -65,5 +48,4 @@ O cache evita re-traduzir strings já conhecidas e economiza chamadas de API.
 
 ## APIs de tradução suportadas
 
-- **LibreTranslate** (gratuito / self-hosted): https://libretranslate.com  
-- **DeepL** (freemium, 500k chars/mês grátis): https://www.deepl.com/api
+- **MyMemory** (gratuito / self-hosted): https://api.mymemory.translated.net/get
